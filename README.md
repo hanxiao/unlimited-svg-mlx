@@ -10,7 +10,11 @@ Unlimited-SVG traces a photo into one SVG file. This runs it on Apple Silicon th
 
 Each recording is one trace, sped up, with the decoding rate and the output token count read from that run. The finished trace holds for three seconds at the end. `examples/porsche-911-gt3-rs.mp4`, `examples/mission-s.mp4` and `examples/wheel-three-spoke.mp4` are the full-size versions.
 
-The wheel comes from the nine-wheel sheet in `examples/wheel-sheet.jpg`, which is past what one pass draws: greedy and temperature 0.3 both ran to the 32000 token cap without closing the SVG, the greedy one ending in malformed repeated tags. One wheel from that sheet traces in 5851 tokens.
+The wheel comes from the nine-wheel sheet in `examples/wheel-sheet.jpg`. All nine wheels are in that sheet, and the model draws every one of them when they are handed over one at a time; each pair below is the photo and its trace, in the order of the sheet.
+
+![Nine wheels, each photo beside its trace](examples/wheel-sheet-traces.png)
+
+The nine traces are `examples/wheels/wheel-01.svg` to `wheel-09.svg`.
 
 ## Install
 
@@ -56,7 +60,24 @@ Resolution is the only lever that pays. 512 px collapses, because the image reac
 
 Test-time compute does not pay at this model. Three samples at temperature 0.7 and keeping the best costs three times the compute and lands at an error of 7.42, against 8.99 for one greedy pass, while a single greedy pass at 2048 reaches 7.05 for less than half that time. Spending the same budget on pixels beats spending it on samples.
 
-What the model cannot do is a sheet of nine detailed objects in one pass. The nine-wheel grid runs to the 32000 token cap with the SVG still open, greedy and at temperature 0.3, and greedy collapses into malformed repeated tags along the way. A single wheel from the same sheet closes in 5851 tokens. The budget is the position limit, not the image: 32768 positions shared between the prompt and the drawing.
+What the model cannot do is a sheet of nine detailed objects in one image. Given the whole grid, greedy and temperature 0.3 both ran to the 32000 token cap with the SVG still open, greedy collapsing into malformed repeated tags along the way. Given the nine wheels one at a time, every one closes, between 3886 and 6274 tokens each and 20 to 40 seconds apiece. The budget is the position limit, not the image: 32768 positions shared between the prompt and the drawing.
+
+<details>
+<summary>tokens and seconds for each wheel</summary>
+
+| wheel | tokens | seconds |
+| --- | --- | --- |
+| 1 | 4234 | 27.7 |
+| 2 | 6274 | 40.1 |
+| 3 | 5165 | 33.8 |
+| 4 | 4956 | 29.6 |
+| 5 | 5158 | 26.2 |
+| 6 | 3886 | 20.1 |
+| 7 | 5649 | 28.6 |
+| 8 | 4821 | 25.0 |
+| 9 | 4638 | 30.0 |
+
+</details>
 
 ## Check it against the released checkpoint
 
