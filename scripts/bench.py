@@ -11,7 +11,7 @@ import time
 import mlx.core as mx
 
 from unlimited_svg_mlx.generate import generate
-from unlimited_svg_mlx.image import build_prompt, load_image
+from unlimited_svg_mlx.image import load_image
 from unlimited_svg_mlx.model import UnlimitedSVG
 from unlimited_svg_mlx.runtime import set_memory_budget
 from unlimited_svg_mlx.tokenizer import SVFTokenizer
@@ -40,19 +40,12 @@ def main():
     pixels, _ = load_image(args.image, args.size)
     mx.reset_peak_memory()
     t0 = time.perf_counter()
-    ids, mask = build_prompt(tok, " SVG:", args.size)
-    embeds = model.embed_tokens(ids, model.encode_image(pixels, args.size), mask)
-    logits, cache = model.logits(embeds)
-    mx.eval(logits)
-    print(f"prefill {embeds.shape[1]} tokens: {time.perf_counter() - t0:.2f}s, peak {gb(mx.get_peak_memory()):.2f} GB")
-
-    t0 = time.perf_counter()
     tokens = generate(
         model, tok, pixels, image_size=args.size, max_new_tokens=args.tokens, draft_len=args.draft_len
     )
     dt = time.perf_counter() - t0
     print(
-        f"decode {len(tokens)} tokens in {dt:.1f}s = {len(tokens) / dt:.1f} tok/s "
+        f"{len(tokens)} tokens in {dt:.1f}s = {len(tokens) / dt:.1f} tok/s "
         f"(draft {args.draft_len}), peak {gb(mx.get_peak_memory()):.2f} GB"
     )
 
