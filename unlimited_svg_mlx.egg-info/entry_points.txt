@@ -1,2 +1,0 @@
-[console_scripts]
-unlimited-svg = unlimited_svg_mlx.cli:main

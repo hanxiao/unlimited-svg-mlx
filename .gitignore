@@ -1,5 +1,4 @@
 __pycache__/
 *.pyc
-*.part.svg
-unlimited-svg-mlx-weights/
 *.npz
+unlimited-svg-mlx-weights/

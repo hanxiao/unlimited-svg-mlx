@@ -1,10 +1,8 @@
 """An explicit memory budget for MLX.
 
-MLX sizes its memory limit from the recommended working set, which on this Mac
-is 522 GB: no allocation is ever refused, so a leak grows until the kernel kills
-the process and the machine has to page itself back from a standstill. Entry
-points call this first so a bug stays a Python exception instead of a system
-freeze.
+MLX sizes its memory limit and its reuse pool from the recommended working set,
+which on a 512 GB Mac is 522 GB: nothing is ever refused, and a cache rebuilt on
+every step fills the pool until the kernel kills the process. Set a budget first.
 """
 
 import mlx.core as mx

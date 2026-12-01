@@ -1,4 +1,0 @@
-mlx>=0.29
-numpy
-pillow
-tokenizers
