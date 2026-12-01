@@ -10,9 +10,9 @@ Unlimited-SVG traces a photo into one SVG file. This runs it on Apple Silicon th
 
 Each recording is one trace, sped up, with the decoding rate and the output token count read from that run. The finished trace holds for three seconds at the end. `examples/porsche-911-gt3-rs.mp4`, `examples/mission-s.mp4` and `examples/wheel-three-spoke.mp4` are the full-size versions.
 
-The wheel comes from the nine-wheel sheet in `examples/wheel-sheet.jpg`. All nine wheels are in that sheet, and the model draws every one of them when they are handed over one at a time; each pair below is the photo and its trace, in the order of the sheet.
+The wheel comes from the nine-wheel sheet in `examples/wheel-sheet.jpg`. All nine wheels are in that sheet, and the model draws every one of them when they are handed over one at a time. Below, the nine traces are drawn in parallel from the elements each one wrote; `examples/wheel-sheet-traces.png` is the finished result with the photo beside each trace, and `examples/wheel-sheet-draw.mp4` is the full-size recording.
 
-![Nine wheels, each photo beside its trace](examples/wheel-sheet-traces.png)
+![Nine wheels drawn by the model, one element at a time](examples/wheel-sheet-draw.gif)
 
 The nine traces are `examples/wheels/wheel-01.svg` to `wheel-09.svg`.
 
@@ -111,7 +111,9 @@ MLX takes its memory limit and its reuse pool size from the recommended working 
 python -m unlimited_svg_mlx.hud examples/mission-s.jpg mission-s.mp4 --weights $UNLIMITED_SVG_WEIGHTS
 ```
 
-One trace, then the frames: the input on the left, the SVG as it is written on the right, and the decoding rate and output token count in the top right, both read from the run that produced the video. `--duration` sets the clip length, `--hold` how long the finished trace stays up; the numbers in it are the measured ones.
+One trace, then the frames: the input on the left, the SVG as it is written on the right, and the decoding rate and output token count in the top right, both read from the run that produced the video. `--duration` sets the clip length, `--hold` how long the finished trace stays up. `scripts/sheet.py` does the same for several images in one grid, which is how the nine wheels were recorded.
+
+The frames do not re-render the document. The model writes elements in document order and SVG paints in that order, so each element is rasterised once and composited onto the canvas, and a frame is whatever has been composited so far. A group carrying its own opacity is composited as a unit, since its members are blended before they reach the page; that keeps the last frame identical to a single render of the whole file, to within two levels per channel.
 
 ## What this is not
 

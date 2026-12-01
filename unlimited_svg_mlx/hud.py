@@ -2,13 +2,14 @@
 
     python -m unlimited_svg_mlx.hud photo.jpg out.mp4 --weights DIR
 
-The left panel is the image the model was given, the right panel is the SVG as
-it is written, and the top right shows the decoding rate and the number of
-tokens produced so far, both taken from the run that produced the video.
+The left panel is the image the model was given, the right panel is the SVG as it
+is written, and the top right shows the decoding rate and the number of tokens
+produced so far, both taken from the run that produced the video. The drawing is
+built by compositing the elements the model has already written, each rasterised
+once, so no frame re-renders the whole document.
 """
 
 import argparse
-import re
 import shutil
 import subprocess
 import sys
@@ -20,108 +21,10 @@ import mlx.core as mx
 from PIL import Image, ImageDraw, ImageFont
 
 from .budget import set_memory_budget
+from .draw import Painter
 from .trace import SIZE, load, prepare, to_svg, trace
 
-SVG_OPEN = re.compile(r"<svg\b[^>]*>", re.DOTALL)
-TAG_NAME = re.compile(r"<([\w:]+)")
-NOT_DRAWN = {"defs", "style", "title", "desc", "metadata"}
 MONO = "/System/Library/Fonts/SFNSMono.ttf"
-
-
-def parse(body):
-    root = []
-    stack, i = [root], 0
-    while i < len(body):
-        if body[i] != "<":
-            j = body.find("<", i)
-            j = len(body) if j < 0 else j
-            text = body[i:j].strip()
-            if text:
-                stack[-1].append(text)
-            i = j
-            continue
-        if body.startswith("<!--", i):
-            i = body.index("-->", i) + 3
-            continue
-        j = body.index(">", i) + 1
-        tag = body[i:j]
-        if tag.startswith("</"):
-            stack.pop()
-        elif tag.endswith("/>"):
-            stack[-1].append(tag)
-        else:
-            node = [tag, []]
-            stack[-1].append(node)
-            stack.append(node[1])
-        i = j
-    return root
-
-
-def serialize(nodes):
-    out = []
-    for node in nodes:
-        if isinstance(node, str):
-            out.append(node)
-        else:
-            tag, children = node
-            name = TAG_NAME.match(tag).group(1)
-            out.append(tag if tag.endswith("/>") else tag + "".join(serialize(children)) + f"</{name}>")
-    return out
-
-
-def flatten(svg):
-    """Head, the definitions, and the drawable elements in document order."""
-    m = SVG_OPEN.search(svg)
-    head, body = svg[: m.end()], svg[m.end() :]
-    if body.rstrip().endswith("</svg>"):
-        body = body.rstrip()[: -len("</svg>")]
-    defs, leaves = [], []
-
-    def walk(nodes, ancestors):
-        for node in nodes:
-            if isinstance(node, str):
-                if ancestors:
-                    leaves.append((list(ancestors), node))
-                continue
-            tag, children = node
-            name = TAG_NAME.match(tag).group(1)
-            if name in NOT_DRAWN:
-                defs.append(tag + "".join(serialize(children)) + f"</{name}>")
-            elif name == "g":
-                walk(children, ancestors + [tag])
-            else:
-                leaves.append((list(ancestors), tag + "".join(serialize(children)) + f"</{name}>"))
-
-    walk(parse(body), [])
-    return head, defs, leaves
-
-
-def draw(head, defs, leaves, k):
-    parts = [head, "".join(defs)]
-    for ancestors, element in leaves[:k]:
-        parts.extend(ancestors)
-        parts.append(element)
-        parts.extend(f"</{TAG_NAME.match(t).group(1)}>" for t in reversed(ancestors))
-    parts.append("</svg>")
-    return "".join(parts)
-
-
-def render_svg(text, size, path, background="rgb(127,127,127)"):
-    svg_path = path.with_suffix(".svg")
-    svg_path.write_text(text)
-    if shutil.which("rsvg-convert"):
-        subprocess.run(
-            [
-                "rsvg-convert", "-w", str(size), "-h", str(size),
-                "-b", background, str(svg_path), "-o", str(path),
-            ],
-            check=True,
-        )
-    else:
-        import cairosvg
-
-        cairosvg.svg2png(url=str(svg_path), write_to=str(path), output_width=size, output_height=size)
-    return Image.open(path).convert("RGB")
 
 
 def hud_layer(width, height, rate, count, progress):
@@ -151,7 +54,7 @@ def main(argv=None):
     ap.add_argument("--speed", type=float, default=10.0, help="playback speedup over real time")
     ap.add_argument("--duration", type=float, default=12.0, help="video length in seconds, 0 uses --speed")
     ap.add_argument("--hold", type=float, default=3.0, help="seconds the finished trace stays on screen")
-    ap.add_argument("--max-tokens", type=int, default=30000)
+    ap.add_argument("--max-tokens", type=int, default=32000)
     ap.add_argument("--image-size", type=int, default=SIZE)
     ap.add_argument("--memory-gb", type=float, default=32.0)
     ap.add_argument("--svg", help="also write the traced SVG here")
@@ -165,8 +68,7 @@ def main(argv=None):
     t0 = time.perf_counter()
     ids, marks = trace(model, processor, image, max_tokens=args.max_tokens, size=args.image_size)
     wall = time.perf_counter() - t0
-    text = processor.tokenizer.decode(ids)
-    svg = to_svg(text)
+    svg = to_svg(processor.tokenizer.decode(ids))
     if svg is None:
         raise SystemExit("no complete <svg> in the output")
     if args.svg:
@@ -174,22 +76,23 @@ def main(argv=None):
     rate = len(ids) / wall
     print(f"{len(ids)} tokens in {wall:.1f}s = {rate:.1f} tok/s", file=sys.stderr)
 
-    head, defs, leaves = flatten(svg)
-    print(f"{len(leaves)} drawable elements", file=sys.stderr)
-
     panel = args.panel
     gutter, top = 60, 180
     width = gutter * 3 + panel * 2
     height = top + panel + gutter
     photo = image.resize((panel, panel), Image.Resampling.LANCZOS)
+    grey = Image.new("RGB", (panel, panel), (127, 127, 127))
 
     tmp = Path(tempfile.mkdtemp())
+    painter = Painter(svg, panel, tmp)
+    print(f"{len(painter.units)} elements", file=sys.stderr)
+
     video_s = args.duration if args.duration > 0 else wall / args.speed
     n_frames = max(1, int(video_s * args.fps))
-    print(f"{n_frames} frames at {args.fps} fps", file=sys.stderr)
+    hold_frames = int(args.hold * args.fps)
+    print(f"{n_frames + hold_frames} frames at {args.fps} fps", file=sys.stderr)
 
     def frame_token(i):
-        """How many tokens have been written at frame i."""
         if args.duration <= 0:
             t_real = i / args.fps * args.speed
             return sum(1 for _, s in marks if s <= t_real)
@@ -197,33 +100,22 @@ def main(argv=None):
 
     frame_dir = tmp / "frames"
     frame_dir.mkdir()
-    rendered = {}
-    for i in range(n_frames):
-        count = frame_token(i)
-        t_real = marks[count - 1][1] if count else 0.0
-        k = 0
-        if count:
-            prefix = processor.tokenizer.decode(ids[:count])
-            k = sum(1 for _, el in leaves if el in prefix)
+    last = None
+    for i in range(n_frames + hold_frames):
+        if i < n_frames:
+            count = frame_token(i)
+            t_real = marks[count - 1][1] if count else 0.0
+            k = painter.count_in(processor.tokenizer.decode(ids[:count])) if count else 0
+            last = painter.advance(k)
+            recent = [(s, n) for n, s in marks if t_real - 1.5 <= s <= t_real]
+            live = (recent[-1][1] - recent[0][1]) / (recent[-1][0] - recent[0][0]) if len(recent) > 1 else 0.0
         canvas = Image.new("RGB", (width, height), (16, 16, 16))
         canvas.paste(photo, (gutter, top))
-        if k:
-            if k not in rendered:
-                rendered[k] = render_svg(draw(head, defs, leaves, k), panel, tmp / f"s{k}.png")
-            canvas.paste(rendered[k], (gutter * 2 + panel, top))
-        else:
-            canvas.paste(Image.new("RGB", (panel, panel), (127, 127, 127)), (gutter * 2 + panel, top))
-        recent = [(s, n) for n, s in marks if t_real - 1.5 <= s <= t_real]
-        live = (recent[-1][1] - recent[0][1]) / (recent[-1][0] - recent[0][0]) if len(recent) > 1 else 0.0
+        canvas.paste(grey, (gutter * 2 + panel, top))
+        canvas.paste(last, (gutter * 2 + panel, top), last)
         canvas = canvas.convert("RGBA")
         canvas.alpha_composite(hud_layer(width, height, live, count, count / max(1, len(ids))))
         canvas.convert("RGB").save(frame_dir / f"{i:05d}.png")
-
-    # Hold the finished trace so it can be read before the clip ends.
-    hold_frames = int(args.hold * args.fps)
-    for j in range(hold_frames):
-        shutil.copyfile(frame_dir / f"{n_frames - 1:05d}.png", frame_dir / f"{n_frames + j:05d}.png")
-    n_frames += hold_frames
 
     out = Path(args.out)
     if out.suffix == ".mp4" and shutil.which("ffmpeg"):
