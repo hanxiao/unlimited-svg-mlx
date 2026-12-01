@@ -27,6 +27,12 @@ class KVCache:
         self.offset = self.keys.shape[2]
         return self.keys, self.values
 
+    def truncate(self, n):
+        """Drop everything past `n` tokens, after a rejected draft."""
+        self.keys = self.keys[..., :n, :]
+        self.values = self.values[..., :n, :]
+        self.offset = n
+
 
 class Attention(nn.Module):
     """Multi-head attention with RoPE over the full head dimension."""
@@ -53,9 +59,18 @@ class Attention(nn.Module):
         k = mx.fast.rope(k, hd, traditional=False, base=self.rope_theta, scale=1.0, offset=offset)
 
         if cache is not None:
+            if mask is None and t > 1:
+                mask = causal_chunk_mask(t, offset).astype(q.dtype)
             k, v = cache.update_and_fetch(k, v)
         out = mx.fast.scaled_dot_product_attention(q, k, v, scale=self.scale, mask=mask)
         return self.o_proj(out.transpose(0, 2, 1, 3).reshape(b, t, -1))
+
+
+def causal_chunk_mask(q_len, offset):
+    """Additive mask for q_len new tokens on top of `offset` cached ones."""
+    rows = mx.arange(offset, offset + q_len)[:, None]
+    cols = mx.arange(offset + q_len)[None, :]
+    return mx.where(cols <= rows, 0.0, -1e9).astype(mx.float32)
 
 
 class Mlp(nn.Module):
