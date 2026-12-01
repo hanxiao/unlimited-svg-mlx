@@ -6,7 +6,11 @@ Unlimited-SVG traces a photo into one SVG file. This runs it on Apple Silicon th
 
 ![Porsche Mission S, the photo and the trace being written](examples/mission-s-demo.gif)
 
-Both recordings are one trace each, sped up, with the decoding rate and the output token count read from that run. The finished trace holds for three seconds at the end. `examples/porsche-911-gt3-rs.mp4` and `examples/mission-s.mp4` are the full-size versions.
+![A three-spoke wheel, the photo and the trace being written](examples/wheel-three-spoke-demo.gif)
+
+Each recording is one trace, sped up, with the decoding rate and the output token count read from that run. The finished trace holds for three seconds at the end. `examples/porsche-911-gt3-rs.mp4`, `examples/mission-s.mp4` and `examples/wheel-three-spoke.mp4` are the full-size versions.
+
+The wheel comes from the nine-wheel sheet in `examples/wheel-sheet.jpg`, which is past what one pass draws: greedy and temperature 0.3 both ran to the 32000 token cap without closing the SVG, the greedy one ending in malformed repeated tags. One wheel from that sheet traces in 5851 tokens.
 
 ## Install
 
@@ -24,7 +28,7 @@ export UNLIMITED_SVG_WEIGHTS=~/models/unlimited-svg-mlx
 python -m unlimited_svg_mlx.cli examples/porsche-911-gt3-rs.jpg out.svg
 ```
 
-The photo is composited on white, padded to a square on grey, encoded at 2048 px into 1057 image tokens, and the model writes the SVG as text until it closes the SVG element. `examples/porsche-911-gt3-rs.svg` came from 10345 tokens in 99 s, `examples/mission-s.svg` from 8323 tokens in 67 s.
+The photo is composited on white, padded to a square on grey, encoded at 2048 px into 1057 image tokens, and the model writes the SVG as text until it closes the SVG element. `examples/porsche-911-gt3-rs.svg` came from 10345 tokens in 99 s, `examples/mission-s.svg` from 8323 tokens in 67 s, and `examples/wheel-three-spoke.svg` from 5851 tokens in 34 s.
 
 ## What goes in
 
@@ -51,6 +55,8 @@ Every row traces the same photo, renders the resulting SVG and scores it against
 Resolution is the only lever that pays. 512 px collapses, because the image reaches the language model as 64 tokens and the geometry is gone. Going from 1024 to 2048 cuts the error by 22 percent for 17 percent more time. Padding is not cosmetic either: white padding doubles the error and black padding leaves the model writing until it hits the cap without ever closing the element. The prompt is not a place to gain, because the model was trained on that literal string. Capping the output length breaks the file, since the element closes only at the end.
 
 Test-time compute does not pay at this model. Three samples at temperature 0.7 and keeping the best costs three times the compute and lands at an error of 7.42, against 8.99 for one greedy pass, while a single greedy pass at 2048 reaches 7.05 for less than half that time. Spending the same budget on pixels beats spending it on samples.
+
+What the model cannot do is a sheet of nine detailed objects in one pass. The nine-wheel grid runs to the 32000 token cap with the SVG still open, greedy and at temperature 0.3, and greedy collapses into malformed repeated tags along the way. A single wheel from the same sheet closes in 5851 tokens. The budget is the position limit, not the image: 32768 positions shared between the prompt and the drawing.
 
 ## Check it against the released checkpoint
 
