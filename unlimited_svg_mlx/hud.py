@@ -150,6 +150,7 @@ def main(argv=None):
     ap.add_argument("--fps", type=int, default=30)
     ap.add_argument("--speed", type=float, default=10.0, help="playback speedup over real time")
     ap.add_argument("--duration", type=float, default=12.0, help="video length in seconds, 0 uses --speed")
+    ap.add_argument("--hold", type=float, default=3.0, help="seconds the finished trace stays on screen")
     ap.add_argument("--max-tokens", type=int, default=30000)
     ap.add_argument("--image-size", type=int, default=SIZE)
     ap.add_argument("--memory-gb", type=float, default=32.0)
@@ -217,6 +218,12 @@ def main(argv=None):
         canvas = canvas.convert("RGBA")
         canvas.alpha_composite(hud_layer(width, height, live, count, count / max(1, len(ids))))
         canvas.convert("RGB").save(frame_dir / f"{i:05d}.png")
+
+    # Hold the finished trace so it can be read before the clip ends.
+    hold_frames = int(args.hold * args.fps)
+    for j in range(hold_frames):
+        shutil.copyfile(frame_dir / f"{n_frames - 1:05d}.png", frame_dir / f"{n_frames + j:05d}.png")
+    n_frames += hold_frames
 
     out = Path(args.out)
     if out.suffix == ".mp4" and shutil.which("ffmpeg"):

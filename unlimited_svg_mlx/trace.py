@@ -29,8 +29,8 @@ def load(path, float32_vision=True):
     return model, processor
 
 
-def prepare(path, size=SIZE):
-    """Composite on white, EXIF-transpose, pad to a square on grey."""
+def prepare(path, size=SIZE, pad=(127, 127, 127)):
+    """Composite on white, EXIF-transpose, pad to a square on `pad`."""
     with Image.open(path) as image:
         image = ImageOps.exif_transpose(image)
         if image.mode in ("RGBA", "LA", "PA") or "transparency" in image.info:
@@ -39,7 +39,7 @@ def prepare(path, size=SIZE):
             image.paste(rgba, mask=rgba.getchannel("A"))
         else:
             image = image.convert("RGB")
-        return ImageOps.pad(image, (size, size), method=Image.Resampling.BICUBIC, color=(127, 127, 127))
+        return ImageOps.pad(image, (size, size), method=Image.Resampling.BICUBIC, color=pad)
 
 
 def prefill(model, processor, image, size=SIZE, prompt=PROMPT):

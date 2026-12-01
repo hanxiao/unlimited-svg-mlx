@@ -2,7 +2,11 @@
 
 Unlimited-SVG traces a photo into one SVG file. This runs it on Apple Silicon through `mlx-vlm` and checks the trace against the released checkpoint, token for token.
 
-![Porsche 911 GT3 RS traced to SVG](examples/porsche-911-gt3-rs.gif)
+![Porsche 911 GT3 RS, the photo and the trace being written](examples/911-gt3-rs-demo.gif)
+
+![Porsche Mission S, the photo and the trace being written](examples/mission-s-demo.gif)
+
+Both recordings are one trace each, sped up, with the decoding rate and the output token count read from that run. The finished trace holds for three seconds at the end. `examples/porsche-911-gt3-rs.mp4` and `examples/mission-s.mp4` are the full-size versions.
 
 ## Install
 
@@ -20,9 +24,33 @@ export UNLIMITED_SVG_WEIGHTS=~/models/unlimited-svg-mlx
 python -m unlimited_svg_mlx.cli examples/porsche-911-gt3-rs.jpg out.svg
 ```
 
-The photo is composited on white, padded to a square on grey, encoded at 2048 px into 1057 image tokens, and the model writes the SVG as text until it closes the SVG element. `--image-size 1024` encodes a quarter of the pixels and traces a coarser drawing.
+The photo is composited on white, padded to a square on grey, encoded at 2048 px into 1057 image tokens, and the model writes the SVG as text until it closes the SVG element. `examples/porsche-911-gt3-rs.svg` came from 10345 tokens in 99 s, `examples/mission-s.svg` from 8323 tokens in 67 s.
 
-`examples/porsche-911-gt3-rs.svg` came from 10345 tokens in 99 s, `examples/mission-s.svg` from 8323 tokens in 67 s. The two recordings, `examples/porsche-911-gt3-rs.mp4` and `examples/mission-s.mp4`, show the photo, the drawing and the live rate side by side.
+## What goes in
+
+One image and a fixed text prompt. The text is `<image> SVG:` inside the model's plain user turn, so with the image the prompt comes to 1060 tokens at 2048 px. The output is the SVG as text, greedy, up to the model's 32768 position limit.
+
+There is no reasoning mode to turn up. The tokenizer has no thinking or reflection token among its 4279 additions, which are coordinate tokens like `.99` and markup tags like `<tr>`, and the model runs one forward pass per token with no chain of thought. What it does have is compute dials, and they are not interchangeable.
+
+## What moves the trace
+
+Every row traces the same photo, renders the resulting SVG and scores it against the padded input the model was given: mean absolute pixel error, and the correlation of the two images, both at 512 px. Lower MAE and higher correlation are better. `scripts/ablate.py` reproduces the table.
+
+| configuration | output tokens | wall | MAE | corr |
+| --- | --- | --- | --- | --- |
+| 512 px, grey pad, ` SVG:` | 2232 | 10 s | 32.89 | 0.2447 |
+| 1024 px, grey pad, ` SVG:` | 7527 | 35 s | 8.99 | 0.8882 |
+| 2048 px, grey pad, ` SVG:` | 8323 | 41 s | 7.05 | 0.8937 |
+| 1024 px, white pad, ` SVG:` | 7546 | 35 s | 16.87 | 0.7891 |
+| 1024 px, black pad, ` SVG:` | 30000 | 178 s | no closed SVG | |
+| 1024 px, ` SVG, detailed:` | 30000 | 177 s | no closed SVG | |
+| 1024 px, ` Vectorize the image as SVG:` | 7594 | 36 s | 10.23 | 0.8436 |
+| 1024 px, ` SVG:`, capped at 4000 tokens | 4000 | 18 s | no closed SVG | |
+| 1024 px, ` SVG:`, best of 3 at temperature 0.7 | 7165 | 104 s | 7.42 | 0.8709 |
+
+Resolution is the only lever that pays. 512 px collapses, because the image reaches the language model as 64 tokens and the geometry is gone. Going from 1024 to 2048 cuts the error by 22 percent for 17 percent more time. Padding is not cosmetic either: white padding doubles the error and black padding leaves the model writing until it hits the cap without ever closing the element. The prompt is not a place to gain, because the model was trained on that literal string. Capping the output length breaks the file, since the element closes only at the end.
+
+Test-time compute does not pay at this model. Three samples at temperature 0.7 and keeping the best costs three times the compute and lands at an error of 7.42, against 8.99 for one greedy pass, while a single greedy pass at 2048 reaches 7.05 for less than half that time. Spending the same budget on pixels beats spending it on samples.
 
 ## Check it against the released checkpoint
 
@@ -32,14 +60,6 @@ python scripts/check.py examples/porsche-crest.jpg ref.npz --size 512
 ```
 
 `reference.py` runs `baidu/Unlimited-SVG` in PyTorch on the CPU and dumps the prompt tokens, the prefill logits and the first greedy tokens. `check.py` compares the MLX run against that dump. On the crest at 512 px the prompt tokens and all 24 greedy tokens are identical, and the prefill logits agree to 1.4 absolute. Tokens matching one for one is the check that matters: a port can be close in the logits and still drift a token later.
-
-## What goes in
-
-The model takes one image and a fixed text prompt. The image is padded to a square on grey at 2048 px, encoded by the SAM and CLIP towers into 1057 image tokens, and the text is `<image> SVG:` inside the model's plain user turn, so the prompt comes to 1060 tokens. The output is the SVG as text, greedy, up to the model's 32768 position limit.
-
-There is no reasoning mode to turn up. The tokenizer has no thinking or reflection token among its 4279 additions, which are coordinate tokens like `.99` and markup tags like `<tr>`, and the model runs one forward pass per token with no chain of thought. What it does have is compute dials. Resolution is the useful one: the same photo scored a mean absolute pixel error of 8.99 against its input at 1024 px and 7.05 at 2048, for 1.6 times the wall clock. The processor can also tile the image 3 by 3, which makes the prompt 10372 tokens instead of 1060, but the released SVG path runs with tiling off and the tiled layout belongs to the OCR side of the family.
-
-The prompt is not a place to gain either. `scripts/prompt_probe.py` traces a photo under each candidate and scores the result against the input: ` SVG, detailed:` ran to the 30000 token cap without closing the SVG, and ` Vectorize the image as SVG:` traced worse, a correlation of 0.844 against 0.888 for the shipped prompt.
 
 ## Speed
 
@@ -52,9 +72,7 @@ Mac Studio M3 Ultra, 80-core GPU, 512 GB, MLX 0.32.5, mlx-vlm 0.8.1. Another GPU
 | decode step at 6000 | 4.5 ms, 223 tok/s |
 | full trace, 10345 tokens | 99 s |
 
-`scripts/bench.py` reproduces the step timings and the footprint.
-
-The step is small enough that dtype decides it. A build of this model that let float32 into the language model, through resampled position tables and a float32 pixel tensor, ran at 32 ms a step and peaked at 15.4 GB; casting to the weight dtype at the boundary between the vision tower and the language model brought the same step to 4.1 ms. The vision tower itself stays in float32, as the released model runs it: in bfloat16 one trace drew a black blob over the car. Quantized weights are slower here, because MLX's quantized kernels are built for larger batches than one token.
+`scripts/bench.py` reproduces the step timings and the footprint. The step is small enough that dtype decides it: a build that let float32 into the language model, through resampled position tables and a float32 pixel tensor, ran at 32 ms a step and peaked at 15.4 GB, and casting to the weight dtype at the boundary brought the same step to 4.1 ms. The vision tower itself stays in float32, as the released model runs it, because in bfloat16 one trace drew a black blob over the car. Quantized weights are slower here, since MLX's quantized kernels are built for larger batches than one token.
 
 ## Memory
 
@@ -66,12 +84,12 @@ MLX takes its memory limit and its reuse pool size from the recommended working 
 python -m unlimited_svg_mlx.hud examples/mission-s.jpg mission-s.mp4 --weights $UNLIMITED_SVG_WEIGHTS
 ```
 
-One trace, then the frames: the input on the left, the SVG as it is written on the right, and the decoding rate and output token count in the top right, both read from the run that produced the video. `--duration` sets the clip length; the numbers in it are the measured ones.
+One trace, then the frames: the input on the left, the SVG as it is written on the right, and the decoding rate and output token count in the top right, both read from the run that produced the video. `--duration` sets the clip length, `--hold` how long the finished trace stays up; the numbers in it are the measured ones.
 
 ## What this is not
 
-It is not another implementation of the model. `mlx-vlm` implements this architecture, and a second copy of it is a second thing to keep in step with the upstream kernels; the copy this repository started as measured 8 times slower than `mlx-vlm` for a reason that had nothing to do with the model. What is here is the part `mlx-vlm` does not have for this model: the token-level check against PyTorch, the latency and memory bench, the recording, and the memory guard.
+It is not another implementation of the model. `mlx-vlm` implements this architecture, and a second copy of it is a second thing to keep in step with the upstream kernels; the copy this repository started as measured 8 times slower than `mlx-vlm` for a reason that had nothing to do with the model. What is here is the part `mlx-vlm` does not have for this model: the token-level check against PyTorch, the latency and memory bench, the ablation table above, the recording, and the memory guard.
 
 ## License
 
-MIT. The model, its weights and its architecture are baidu/Unlimited-SVG, also MIT. The two example photos are Porsche press images.
+MIT. The model, its weights and its architecture are baidu/Unlimited-SVG, also MIT. The example photos are Porsche press images.
