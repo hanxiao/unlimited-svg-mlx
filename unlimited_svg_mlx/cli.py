@@ -25,7 +25,6 @@ def main(argv=None):
     ap.add_argument("--max-new-tokens", type=int, default=30000)
     ap.add_argument("--temperature", type=float, default=0.0)
     ap.add_argument("--image-size", type=int, default=2048)
-    ap.add_argument("--draft-len", type=int, default=6, help="tokens per speculative pass, 0 disables")
     ap.add_argument("--memory-gb", type=float, default=DEFAULT_BUDGET_GB)
     args = ap.parse_args(argv)
 
@@ -44,7 +43,6 @@ def main(argv=None):
         image_size=args.image_size,
         max_new_tokens=args.max_new_tokens,
         temperature=args.temperature,
-        draft_len=args.draft_len,
     )
     elapsed = time.perf_counter() - t0
     print(f"{n} tokens in {elapsed:.1f}s ({n / max(elapsed, 1e-9):.1f} tok/s)", file=sys.stderr)

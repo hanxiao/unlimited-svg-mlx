@@ -47,17 +47,25 @@ class UnlimitedSVG(nn.Module):
         cls, patches = table[:1], table[1:]
         src = int(round(patches.shape[0] ** 0.5))
         if src != grid:
-            patches = mx.array(bicubic(_np(patches).reshape(src, src, -1), grid, grid))
-            patches = patches.reshape(grid * grid, -1)
+            resized = mx.array(bicubic(_np(patches).reshape(src, src, -1), grid, grid))
+            # The interpolation runs in float32; keeping the result there would
+            # upcast the whole encoder, the residual stream and the KV cache.
+            patches = resized.astype(table.dtype).reshape(grid * grid, -1)
         return mx.concatenate([cls, patches], axis=0)[None]
 
     def _layout(self, feats):
-        """Insert a newline embedding at the end of each row, then a separator."""
+        """Insert a newline embedding at the end of each row, then a separator.
+
+        The tower runs in float32, as the released model does; the language model
+        wants the weight dtype, and leaving it in float32 there would upcast the
+        residual stream and the key/value cache with it.
+        """
         grid = int(round(feats.shape[0] ** 0.5))
         rows = feats.reshape(grid, grid, -1)
         nl = mx.broadcast_to(self.image_newline, (grid, 1, self.image_newline.size))
         rows = mx.concatenate([rows, nl], axis=1).reshape(-1, feats.shape[-1])
-        return mx.concatenate([rows, self.view_seperator[None]], axis=0)
+        out = mx.concatenate([rows, self.view_seperator[None]], axis=0)
+        return out.astype(self.language_model.embed_tokens.weight.dtype)
 
     # -- text --------------------------------------------------------------
     def embed_tokens(self, ids, image_embeds=None, image_mask=None):

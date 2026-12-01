@@ -185,7 +185,7 @@ class SamEncoder(nn.Module):
     def _interp_pos(self, grid):
         table = self.pos_embed
         if table.shape[0] != grid:
-            table = mx.array(bicubic(table.astype(mx.float32), grid, grid))
+            table = mx.array(bicubic(table.astype(mx.float32), grid, grid)).astype(table.dtype)
         return table[None]
 
     def _rel(self, i, q, width=False):
@@ -193,7 +193,7 @@ class SamEncoder(nn.Module):
         table = blk.rel_pos_w if width else blk.rel_pos_h
         n = 2 * q - 1
         if table.shape[0] != n:
-            table = linear(table.astype(mx.float32), n)
+            table = mx.array(linear(table.astype(mx.float32), n)).astype(table.dtype)
         return _gather_rel(mx.array(table), q)
 
 

@@ -26,32 +26,29 @@ The released checkpoint is 3.336B parameters in 595 tensors. `convert.py` writes
 python -m unlimited_svg_mlx.cli examples/porsche-911.png out.svg
 ```
 
-The photo is padded to a square, encoded at 2048 px into 1057 image tokens, and the model writes the SVG as text until it closes the SVG element. `--image-size 1024` encodes a quarter of the pixels and traces a coarser drawing. `examples/porsche-911.svg` came from 8789 tokens in 283.9 s.
+The photo is padded to a square, encoded at 2048 px into 1057 image tokens, and the model writes the SVG as text until it closes the SVG element. `--image-size 1024` encodes a quarter of the pixels and traces a coarser drawing. `examples/porsche-911.svg` came from 9692 tokens in 68.4 s.
 
 ## Speed
 
-Mac Studio M3 Ultra, 80-core GPU, 512 GB, MLX 0.32.5. Another GPU client was indexing this machine during the measurements, so absolute numbers move by about 20 percent; the ratios come from interleaved runs.
+Mac Studio M3 Ultra, 80-core GPU, 512 GB, MLX 0.32.5. Another GPU client was indexing this machine during the measurements, so absolute numbers move by about 20 percent.
 
 | stage | measured |
 | --- | --- |
-| image encoder, 2048 px | 3.3 s |
-| decode, one token per pass, first 1500 tokens | 28.5 tok/s |
-| decode, speculative draft 6, first 1500 tokens | 42.4 tok/s |
-| full trace, 8789 tokens, draft 6 | 283.9 s, 31.0 tok/s |
+| image encoder, 2048 px | 2.6 s |
+| decode step at 1000 tokens of context | 4.10 ms, 244 tok/s |
+| decode step at 6000 | 4.97 ms, 201 tok/s |
+| decode, first 3000 tokens | 211.5 tok/s |
+| full trace, 9692 tokens | 68.4 s, 141.8 tok/s |
 
-The gain falls as the context grows, because the verify pass gets more expensive: 1.49 times at 1500 tokens, 1.28 times at 2500, 1.38 times over the whole trace against the 391.7 s the one-token path took on the same photo.
+Two things dominated the step and neither was the GPU. Float32 leaked from the vision tower into the language model, because the resampled position tables and the pixel tensor arrive as float32: that upcast the residual stream and the key/value cache, and a step cost 32 ms instead of 4.1. The tower itself stays float32, as the released model and the published Apple Silicon build run it, and its output is cast to the weight dtype at the boundary; running the tower in bfloat16 changed one trace into a black blob over the car. The cache grows in 256-token blocks and is written in place, because rebuilding it with `concatenate` on every step copies the whole cache per layer per token and costs 2.3 ms per layer at 1000 tokens. The RoPE frequency table is built once instead of on every call, worth 18 percent at long context.
 
-A decode step is a serial chain of about 700 kernels at batch size 1, and it costs 35 to 57 ms on this machine depending on what else is running. The arithmetic does not explain that. The model reads about 1.1 GB per token, which at 800 GB/s is 1.4 ms; 12 layers of attention measured alone cost 0.65 ms per layer and 12 MoE layers cost 0.18, yet the two chained together cost 2.9 ms per layer. What does move the number is the token count per pass: a pass carrying 8 tokens costs 1.2 times a pass carrying one, so the chain of kernels bounds throughput, not the arithmetic. `scripts/latency_probe.py` reproduces both numbers.
+This is within 3 percent of the decode path in `mlx-vlm` at the same context length, measured in one process: 4.97 ms against 4.83 ms at 6000 tokens.
 
-So the way to go faster is to put more tokens through each pass. The decoder drafts the tokens that followed the last occurrence of the current two-token suffix, verifies the whole draft in one forward pass, and keeps only the tokens the model itself would have picked. `--draft-len 0` turns it off. The same greedy rule runs either way, but the chunked attention kernel accumulates in a different order, so the speculative trace differs from the one-token trace by one color value in one path out of 368 lines.
-
-Levers that measured no better: quantized weights (MLX's quantized kernels lose at batch size 1, bf16 `gather_mm` 0.25 ms against 1.88 ms for 8-bit `gather_qmm`), `mx.compile` (18 percent on a fixed-shape step, nothing once the cache length changes), `MLX_MAX_OPS_PER_BUFFER`, `MLX_METAL_FAST_SYNCH`, the residency knobs, and freezing the cache shapes.
-
-The key/value cache is concatenated rather than written into a preallocated buffer. A preallocated buffer is the obvious choice, but an in-place write makes MLX materialise the buffer and flush the pending graph at every layer, which measured 29.7 ms of a 33.8 ms step. Concatenation pays a copy per step instead and keeps the step in one graph.
+Levers that measured no better: quantized weights (MLX's quantized kernels lose at batch size 1, bf16 `gather_mm` 0.25 ms against 1.88 ms for 8-bit `gather_qmm`), `mx.compile` (18 percent on a fixed-shape step, nothing once the cache length changes), `MLX_MAX_OPS_PER_BUFFER`, `MLX_METAL_FAST_SYNCH`, the residency knobs, freezing the cache shapes, and speculative decoding (75 tok/s against 137 once the step was fast, because a six-token draft pass costs more than the 1.8 tokens it accepts).
 
 ## Memory
 
-MLX takes both its memory limit and its reuse pool size from the recommended working set, 522 GB on this machine, so dead buffers are never returned to the system. A cache rebuilt by concatenation on every step fills that pool quadratically: one layer of ten heads measured 9.6 GB pooled at 4000 steps against a 10 MB live cache, which is about 260 GB at 12 layers and 6000 tokens, and that is what took the machine down mid-trace. `runtime.py` caps the pool at 4 GB and sets a 32 GB allocation target (`--memory-gb`); the pool cap is what holds, since `set_memory_limit` is a soft target that drives eviction. A real run ends at 4.3 GB pooled, the encoder peaks at 15.4 GB and decode stays at 9.4 GB.
+MLX takes both its memory limit and its reuse pool size from the recommended working set, 522 GB on this machine, so dead buffers are never returned to the system. A cache rebuilt by concatenation on every step fills that pool quadratically: one layer of ten heads measured 9.6 GB pooled at 4000 steps against a 10 MB live cache, and that is what took the machine down mid-trace. `runtime.py` caps the pool at 4 GB and sets a 32 GB allocation target (`--memory-gb`); the pool cap is what holds, since `set_memory_limit` is a soft target that drives eviction. A full trace peaks at 15.4 GB in the float32 encoder and stays at 9.9 GB through decode.
 
 ## Verify against PyTorch
 
@@ -60,7 +57,7 @@ python scripts/reference.py examples/porsche-crest.jpg ref.npz --size 512 --toke
 python scripts/verify.py examples/porsche-crest.jpg ref.npz --size 512
 ```
 
-The reference runs the released checkpoint in PyTorch on the CPU and dumps encoder features, prefill logits and greedy tokens. On the crest at 512 px the MLX encoder features come out at cosine 0.970 to PyTorch, the prefill logits within 1.32 absolute, and all 24 greedy tokens identical.
+The reference runs the released checkpoint in PyTorch on the CPU and dumps encoder features, prefill logits and greedy tokens. On the crest at 512 px all 24 greedy tokens come out identical.
 
 ## License
 
