@@ -33,6 +33,14 @@ python scripts/check.py examples/porsche-crest.jpg ref.npz --size 512
 
 `reference.py` runs `baidu/Unlimited-SVG` in PyTorch on the CPU and dumps the prompt tokens, the prefill logits and the first greedy tokens. `check.py` compares the MLX run against that dump. On the crest at 512 px the prompt tokens and all 24 greedy tokens are identical, and the prefill logits agree to 1.4 absolute. Tokens matching one for one is the check that matters: a port can be close in the logits and still drift a token later.
 
+## What goes in
+
+The model takes one image and a fixed text prompt. The image is padded to a square on grey at 2048 px, encoded by the SAM and CLIP towers into 1057 image tokens, and the text is `<image> SVG:` inside the model's plain user turn, so the prompt comes to 1060 tokens. The output is the SVG as text, greedy, up to the model's 32768 position limit.
+
+There is no reasoning mode to turn up. The tokenizer has no thinking or reflection token among its 4279 additions, which are coordinate tokens like `.99` and markup tags like `<tr>`, and the model runs one forward pass per token with no chain of thought. What it does have is compute dials. Resolution is the useful one: the same photo scored a mean absolute pixel error of 8.99 against its input at 1024 px and 7.05 at 2048, for 1.6 times the wall clock. The processor can also tile the image 3 by 3, which makes the prompt 10372 tokens instead of 1060, but the released SVG path runs with tiling off and the tiled layout belongs to the OCR side of the family.
+
+The prompt is not a place to gain either. `scripts/prompt_probe.py` traces a photo under each candidate and scores the result against the input: ` SVG, detailed:` ran to the 30000 token cap without closing the SVG, and ` Vectorize the image as SVG:` traced worse, a correlation of 0.844 against 0.888 for the shipped prompt.
+
 ## Speed
 
 Mac Studio M3 Ultra, 80-core GPU, 512 GB, MLX 0.32.5, mlx-vlm 0.8.1. Another GPU client was indexing this machine throughout, so single measurements move by a factor of two; the figures below are the best of several runs.

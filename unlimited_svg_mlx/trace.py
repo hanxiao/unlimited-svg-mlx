@@ -42,12 +42,12 @@ def prepare(path, size=SIZE):
         return ImageOps.pad(image, (size, size), method=Image.Resampling.BICUBIC, color=(127, 127, 127))
 
 
-def prefill(model, processor, image, size=SIZE):
+def prefill(model, processor, image, size=SIZE, prompt=PROMPT):
     """Run the image and the prompt; return the next-token logits and the cache."""
     from mlx_vlm.models.cache import KVCache
 
     inputs = processor(
-        text=PROMPT,
+        text=prompt,
         images=[image],
         inference_mode=False,
         image_size=size,
@@ -68,9 +68,9 @@ def prefill(model, processor, image, size=SIZE):
     return logits, cache
 
 
-def trace(model, processor, image, max_tokens=30000, size=SIZE, temperature=0.0, on_token=None):
+def trace(model, processor, image, max_tokens=30000, size=SIZE, temperature=0.0, on_token=None, prompt=PROMPT):
     """Decode until EOS. Returns the token ids and (index, seconds) per token."""
-    logits, cache = prefill(model, processor, image, size)
+    logits, cache = prefill(model, processor, image, size, prompt)
     ids, marks = [], []
     start = time.perf_counter()
     for _ in range(max_tokens):
