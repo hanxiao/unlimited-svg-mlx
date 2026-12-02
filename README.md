@@ -49,6 +49,7 @@ Every row traces the same photo, renders the resulting SVG and scores it against
 | 512 px, grey pad, ` SVG:` | 2232 | 10 s | 32.89 | 0.2447 |
 | 1024 px, grey pad, ` SVG:` | 7527 | 35 s | 8.99 | 0.8882 |
 | 2048 px, grey pad, ` SVG:` | 8323 | 41 s | 7.05 | 0.8937 |
+| 3072 px, grey pad, ` SVG:` | 32000 | 256 s | no closed SVG | |
 | 1024 px, white pad, ` SVG:` | 7546 | 35 s | 16.87 | 0.7891 |
 | 1024 px, black pad, ` SVG:` | 30000 | 178 s | no closed SVG | |
 | 1024 px, ` SVG, detailed:` | 30000 | 177 s | no closed SVG | |
@@ -56,7 +57,7 @@ Every row traces the same photo, renders the resulting SVG and scores it against
 | 1024 px, ` SVG:`, capped at 4000 tokens | 4000 | 18 s | no closed SVG | |
 | 1024 px, ` SVG:`, best of 3 at temperature 0.7 | 7165 | 104 s | 7.42 | 0.8709 |
 
-Resolution is the only lever that pays. 512 px collapses, because the image reaches the language model as 64 tokens and the geometry is gone. Going from 1024 to 2048 cuts the error by 22 percent for 17 percent more time. Padding is not cosmetic either: white padding doubles the error and black padding leaves the model writing until it hits the cap without ever closing the element. The prompt is not a place to gain, because the model was trained on that literal string. Capping the output length breaks the file, since the element closes only at the end.
+Resolution is the only lever that pays, up to a point. 512 px collapses, because the image reaches the language model as 64 tokens and the geometry is gone. Going from 1024 to 2048 cuts the error by 22 percent for 17 percent more time. Past 2048 it stops working: at 3072 the image is 2305 tokens of the 32768 position budget instead of 1057, the vision tower's global attention is quadratic in those tokens, and the run peaked at 69.5 GB and still had not closed the SVG after 32000 tokens. 2048 is the released configuration and also the ceiling. Padding is not cosmetic either: white padding doubles the error and black padding leaves the model writing until it hits the cap without ever closing the element. The prompt is not a place to gain, because the model was trained on that literal string. Capping the output length breaks the file, since the element closes only at the end.
 
 Test-time compute does not pay at this model. Three samples at temperature 0.7 and keeping the best costs three times the compute and lands at an error of 7.42, against 8.99 for one greedy pass, while a single greedy pass at 2048 reaches 7.05 for less than half that time. Spending the same budget on pixels beats spending it on samples.
 
