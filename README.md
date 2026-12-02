@@ -10,7 +10,7 @@ Unlimited-SVG traces a photo into one SVG file. This runs it on Apple Silicon th
 
 Each recording is one trace, sped up, with the decoding rate and the output token count read from that run. The finished trace holds for three seconds at the end. `examples/porsche-911-gt3-rs.mp4`, `examples/mission-s.mp4` and `examples/wheel-three-spoke.mp4` are the full-size versions.
 
-The wheel comes from the nine-wheel sheet in `examples/wheel-sheet.jpg`. All nine wheels are in that sheet, and the model draws every one of them when they are handed over one at a time. Below, each pair is the photo and its trace, and the nine traces are drawn in parallel from the elements each one wrote; `examples/wheel-sheet-traces.png` is the finished result and `examples/wheel-sheet-pairs.mp4` is the full-size recording.
+The wheel comes from the nine-wheel sheet in `examples/wheel-sheet.jpg`. All nine wheels are in that sheet, and the model draws every one of them when they are handed over one at a time. Below, each pair is the photo and its trace, and the nine traces are drawn in parallel from the elements each one wrote, holding five seconds at the end; `examples/wheel-sheet-traces.png` is the finished result and `examples/wheel-sheet-pairs.mp4` is the full-size recording.
 
 ![Nine wheels, each photo beside its drawing](examples/wheel-sheet-pairs.gif)
 
